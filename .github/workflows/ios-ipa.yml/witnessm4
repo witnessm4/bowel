@@ -1,0 +1,44 @@
+name: iOS IPA
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mobile/bridge/go.sum
+      - id: version
+        run: echo "version=$(jq -r .version mygo.json)" >> "$GITHUB_OUTPUT"
+      - name: Fetch the core's notices and the geo data
+        env:
+          GOOS: ios
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/fetch-core.sh
+      - name: Build the VPN tunnel
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./mobile/ios/build-tunnel.sh device
+      - name: Make the build the release's iOS app
+        run: |
+          jq --arg build "$GITHUB_RUN_NUMBER" \
+            '.ios += {distribution: "unsigned", buildNumber: $build, extensions: [{path: "build/tunnel/device/PacketTunnel.appex"}]}' \
+            mygo.json >"$RUNNER_TEMP/mygo.json"
+          mv "$RUNNER_TEMP/mygo.json" mygo.json
+      - name: Build the app, unsigned
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          go tool mygo build -platform ios .
+          mkdir -p dist
+          mv "build/ios-arm64/bowel-$VERSION.ipa" "dist/bowel-$VERSION-ios-unsigned.ipa"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          if-no-files-found: error
+          path: dist/bowel-*-ios-unsigned.ipa
